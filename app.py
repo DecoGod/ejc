@@ -1,18 +1,17 @@
 import os
 import io
 import glob
+from io import BytesIO
 import re
 import pandas as pd
 import streamlit as st
+from streamlit_drawable_canvas import st_canvas
 from PIL import Image, ImageDraw, ImageFont
 
 # --------------------------
 # Funções de crachá
 # --------------------------
-def criar_cracha_preview(nome_cracha, imagem_modelo, coordenadas, tamanho_fonte, fonte_path):
-    img = Image.open(imagem_modelo).convert("RGBA")
-    desenho = ImageDraw.Draw(img)
-
+def desenhar_campo(desenho, texto, coordenadas, tamanho_fonte, fonte_path):
     x1, y1, x2, y2 = coordenadas
     centro_x, centro_y = (x1 + x2) / 2, (y1 + y2) / 2
 
@@ -20,14 +19,43 @@ def criar_cracha_preview(nome_cracha, imagem_modelo, coordenadas, tamanho_fonte,
         fonte = ImageFont.truetype(fonte_path, tamanho_fonte)
     except IOError:
         fonte = ImageFont.load_default()
-        st.warning("⚠️ Fonte personalizada não encontrada. Usando padrão.")
 
-    desenho.text((centro_x, centro_y), nome_cracha, font=fonte, fill="white", anchor="mm")
+    desenho.text((centro_x, centro_y), texto, font=fonte, fill="white", anchor="mm")
+
+
+def criar_cracha_preview(campos_config, imagem_modelo):
+    # garante que a imagem seja aberta corretamente
+    if isinstance(imagem_modelo, bytes):
+        img = Image.open(BytesIO(imagem_modelo)).convert("RGBA")
+    elif isinstance(imagem_modelo, BytesIO):
+        img = Image.open(imagem_modelo).convert("RGBA")
+    else:
+        # caso seja diretamente o objeto do st.file_uploader
+        img = Image.open(imagem_modelo).convert("RGBA")
+
+    draw = ImageDraw.Draw(img)
+
+    # desenha os campos de exemplo no preview
+    for campo in campos_config:
+        texto = f"{campo['coluna']} (exemplo)"
+        x, y = campo.get("x", 50), campo.get("y", 50)
+        tamanho = campo.get("tamanho", 20)
+        fonte_path = campo.get("fonte", None)
+
+        try:
+            if fonte_path:
+                fonte = ImageFont.truetype(fonte_path, tamanho)
+            else:
+                fonte = ImageFont.load_default()
+        except:
+            fonte = ImageFont.load_default()
+
+        draw.text((x, y), texto, fill="black", font=fonte)
+
     return img
 
-
-def criar_cracha(nome_cracha, imagem_modelo, nome_saida, coordenadas, tamanho_fonte, fonte_path):
-    img = criar_cracha_preview(nome_cracha, imagem_modelo, coordenadas, tamanho_fonte, fonte_path)
+def criar_cracha(campos_config, imagem_modelo, linha, nome_saida):
+    img = criar_cracha_preview(campos_config, imagem_modelo, linha)
     img.save(nome_saida)
 
 
@@ -65,8 +93,6 @@ with col_esq:
     # Upload do CSV
     csv_file = st.file_uploader("Selecione o CSV com os dados", type="csv")
 
-    tamanho_fonte = st.number_input("Tamanho da fonte", min_value=20, max_value=200, value=80)
-
     # --------------------------
     # Selectbox de fontes
     # --------------------------
@@ -76,25 +102,19 @@ with col_esq:
     fontes_disponiveis = [f for f in os.listdir(pasta_fontes) if f.lower().endswith(".ttf")]
     if fontes_disponiveis:
         nomes_exibicao = [os.path.splitext(f)[0] for f in fontes_disponiveis]
-        fonte_escolhida = st.selectbox("Fonte", nomes_exibicao)
-        fonte_path = os.path.join(pasta_fontes, fonte_escolhida + ".ttf")
+        fontes_dict = {nome: os.path.join(pasta_fontes, nome + ".ttf") for nome in nomes_exibicao}
     else:
         st.warning("⚠️ Nenhuma fonte .ttf encontrada na pasta ./static/")
-        fonte_path = None
-
-    st.subheader("Coordenadas da área do texto")
-    x1 = st.number_input("x1", 0, 5000, 0)
-    y1 = st.number_input("y1", 0, 5000, 1860)
-    x2 = st.number_input("x2", 0, 5000, 1413)
-    y2 = st.number_input("y2", 0, 5000, 1999)
+        fontes_dict = {}
 
     saida_path = "./crachas"
     os.makedirs(saida_path, exist_ok=True)
 
     modelos_dict = {}
     df = None
-    nome_coluna = None
     modelo_coluna = None
+
+    campos_config = []
 
     if csv_file:
         df = pd.read_csv(csv_file)
@@ -103,44 +123,83 @@ with col_esq:
         if len(colunas) < 2:
             st.error("❌ O CSV precisa ter pelo menos 2 colunas (Nome e Modelo).")
         else:
-            nome_coluna = st.selectbox("📛 Coluna do nome", colunas)
-            modelo_coluna = st.selectbox("🖼️ Coluna do modelo", [c for c in colunas if c != nome_coluna])
+            modelo_coluna = st.selectbox("🖼️ Coluna do modelo", colunas)
 
             modelos_unicos = df[modelo_coluna].dropna().unique()
             st.subheader("📂 Upload dos modelos de crachá")
             for modelo in modelos_unicos:
                 modelos_dict[modelo] = st.file_uploader(f"Modelo '{modelo}'", type="png", key=f"modelo_{modelo}")
 
+            st.subheader("➕ Configuração dos campos")
+            qtd_campos = st.number_input("Quantos campos você deseja adicionar?", 1, 10, 1)
+            for i in range(qtd_campos):
+                st.markdown(f"### Campo {i+1}")
+                coluna_escolhida = st.selectbox(f"Coluna do CSV (campo {i+1})", colunas, key=f"col_{i}")
+                fonte_escolhida = st.selectbox(f"Fonte (campo {i+1})", list(fontes_dict.keys()), key=f"fonte_{i}")
+                tamanho_fonte = st.number_input(f"Tamanho da fonte (campo {i+1})", 10, 200, 50, key=f"tam_{i}")
+
+                # Mostra o modelo para selecionar posição
+                st.write("📌 Desenhe a área para este campo no modelo")
+                modelo_preview = None
+                for nome_modelo, arquivo in modelos_dict.items():
+                    if arquivo:  # pega o primeiro modelo válido para preview
+                        modelo_preview = Image.open(io.BytesIO(arquivo.getbuffer())).convert("RGBA")
+                        break
+
+                if modelo_preview:
+                    canvas_result = st_canvas(
+                        fill_color="rgba(255, 165, 0, 0.3)",  
+                        stroke_width=2,
+                        stroke_color="#FF0000",
+                        background_image=modelo_preview,
+                        update_streamlit=True,
+                        height=modelo_preview.height,
+                        width=modelo_preview.width,
+                        drawing_mode="rect",
+                        key=f"canvas_{i}",
+                    )
+
+                    if canvas_result.json_data and len(canvas_result.json_data["objects"]) > 0:
+                        obj = canvas_result.json_data["objects"][-1]  # pega o último retângulo desenhado
+                        x1, y1 = obj["left"], obj["top"]
+                        x2, y2 = x1 + obj["width"], y1 + obj["height"]
+
+                        campos_config.append({
+                            "coluna": coluna_escolhida,
+                            "fonte_path": fontes_dict[fonte_escolhida],
+                            "tamanho": tamanho_fonte,
+                            "coords": (x1, y1, x2, y2)
+                        })
+
+                        st.success(f"Campo registrado: {coluna_escolhida} -> ({x1}, {y1}, {x2}, {y2})")
+
     gerar = st.button("🚀 Gerar Crachás")
 
 with col_dir:
     st.header("👀 Preview")
-    if modelos_dict and nome_coluna and modelo_coluna and fonte_path:
+    if modelos_dict and modelo_coluna and campos_config:
         for nome_modelo, arquivo in modelos_dict.items():
             if arquivo:
-                modelo_bytes = io.BytesIO(arquivo.read())
-                preview_img = criar_cracha_preview(
-                    "Fulano de Tal", modelo_bytes, (x1, y1, x2, y2), tamanho_fonte, fonte_path
-                )
-                st.image(preview_img, caption=f"Preview do modelo '{nome_modelo}'", use_container_width=True)
+                modelo_bytes = io.BytesIO(arquivo.getbuffer())
+                preview_img = criar_cracha_preview(campos_config, modelo_bytes)
+                st.image(preview_img, caption=f"Preview do modelo '{nome_modelo}'")
                 break
 
 # --------------------------
 # Geração final
 # --------------------------
 if gerar:
-    if df is not None and modelos_dict and nome_coluna and modelo_coluna and fonte_path:
+    if df is not None and modelos_dict and modelo_coluna and campos_config:
         faltando = [m for m, f in modelos_dict.items() if f is None]
         if faltando:
             st.error(f"❌ Faltam modelos para: {', '.join(faltando)}")
         else:
             modelos_imagens = {m: io.BytesIO(f.getvalue()) for m, f in modelos_dict.items()}
             for i, linha in df.iterrows():
-                nome = str(linha[nome_coluna])
                 modelo_valor = linha[modelo_coluna]
                 modelo_bytes = modelos_imagens[modelo_valor]
                 nome_arquivo = os.path.join(saida_path, f"cracha_{i+1}.png")
-                criar_cracha(nome, modelo_bytes, nome_arquivo, (x1, y1, x2, y2), tamanho_fonte, fonte_path)
+                criar_cracha(campos_config, modelo_bytes, linha, nome_arquivo)
 
             pdf_final = os.path.join(saida_path, "capa_pasta.pdf")
             pdf_path = criar_pdf_de_crachas(saida_path, pdf_final)
@@ -151,4 +210,4 @@ if gerar:
 
                 st.success(f"Crachás gerados em '{saida_path}' e PDF final criado!")
     else:
-        st.error("Por favor, carregue o CSV, escolha colunas, selecione fonte e envie os modelos.")
+        st.error("Por favor, carregue o CSV, escolha colunas, configure campos e envie os modelos.")
