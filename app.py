@@ -6,6 +6,7 @@ import re
 import pandas as pd
 import streamlit as st
 from streamlit_drawable_canvas import st_canvas
+import math
 from PIL import Image, ImageDraw, ImageFont
 
 # --------------------------
@@ -117,7 +118,14 @@ def criar_cracha(campos_config, imagem_modelo, linha, nome_saida):
     img.save(nome_saida)
 
 
-def criar_pdf_de_crachas(diretorio_crachas, nome_pdf_saida):
+def criar_pdf_de_crachas(diretorio_crachas, nome_pdf_saida, crachas_por_pagina=8, dpi=300):
+    import math
+    from PIL import Image
+    import os, glob, re, streamlit as st
+
+    A4_largura = int(8.27 * dpi)
+    A4_altura  = int(11.69 * dpi)
+
     padrao_busca = os.path.join(diretorio_crachas, "cracha_*.png")
     arquivos_png = glob.glob(padrao_busca)
 
@@ -130,11 +138,49 @@ def criar_pdf_de_crachas(diretorio_crachas, nome_pdf_saida):
         key=lambda f: int(re.search(r'(\d+)', os.path.basename(f)).group())
     )
 
-    img_pdf = Image.open(arquivos_png_ordenados[0]).convert('RGB')
-    lista_imgs_adicionais = [Image.open(f).convert('RGB') for f in arquivos_png_ordenados[1:]]
-    img_pdf.save(nome_pdf_saida, "PDF", resolution=100.0, save_all=True, append_images=lista_imgs_adicionais)
+    imagens = [Image.open(f).convert('RGB') for f in arquivos_png_ordenados]
 
+    colunas = math.ceil(math.sqrt(crachas_por_pagina))
+    linhas = math.ceil(crachas_por_pagina / colunas)
+
+    espacamento_x = 20
+    espacamento_y = 20
+    cracha_largura = (A4_largura - (colunas+1)*espacamento_x) // colunas
+    cracha_altura  = (A4_altura  - (linhas+1) * espacamento_y) // linhas
+
+    paginas = []
+
+    for i in range(0, len(imagens), crachas_por_pagina):
+        pagina = Image.new("RGB", (A4_largura, A4_altura), color="white")
+        subset = imagens[i:i+crachas_por_pagina]
+
+        for idx, img in enumerate(subset):
+            linha = idx // colunas
+            coluna = idx % colunas
+
+            # Redimensiona mantendo proporção
+            proporcao = min(cracha_largura / img.width, cracha_altura / img.height)
+            nova_largura = int(img.width * proporcao)
+            nova_altura  = int(img.height * proporcao)
+            img_resized = img.resize((nova_largura, nova_altura))
+
+            # Centraliza na célula
+            x = espacamento_x + coluna * (cracha_largura + espacamento_x) + (cracha_largura - nova_largura) // 2
+            y = espacamento_y + linha * (cracha_altura + espacamento_y) + (cracha_altura - nova_altura) // 2
+
+            pagina.paste(img_resized, (x, y))
+
+        paginas.append(pagina)
+
+    paginas[0].save(nome_pdf_saida, save_all=True, append_images=paginas[1:])
+
+    # Apaga os crachás individuais
+    for arquivo in arquivos_png_ordenados:
+        os.remove(arquivo)
+        
     return nome_pdf_saida
+
+
 
 def converter_para_px(valor, unidade_valor, ref_val, ref_px):
     """
@@ -224,6 +270,9 @@ with col_esq:
                 modelo_coluna = st.selectbox("🖼️ Coluna do modelo", colunas)
                 modelos_unicos = df[modelo_coluna].dropna().unique()
 
+            if "items_por_pagina" not in st.session_state:
+                st.session_state.items_por_pagina = 1
+            st.session_state.items_por_pagina = st.number_input("Crachás por página no PDF final", min_value=1, max_value=20, value=1, step=1)
 
             with st.expander("📂 Upload dos modelos de crachá"):
                 if not st.session_state.mais_modelos:
@@ -239,7 +288,7 @@ with col_esq:
                 xprop = st.number_input("Largura do modelo", min_value=1.0, max_value=5000.0, value=10.0, key=f"xprop_1")
             with col2:
                 yprop = st.number_input("Altura do modelo", min_value=1.0, max_value=5000.0, value=10.0, key=f"yprop_2")
-                
+            
             with st.expander("➕ Configuração dos campos"):
                 qtd_campos = st.number_input("Quantos campos você deseja adicionar?", 1, 10, 1)
                 for i in range(qtd_campos):
@@ -316,7 +365,8 @@ if gerar:
                     criar_cracha(campos_config, modelo_bytes, linha, nome_arquivo)
 
             pdf_final = os.path.join(saida_path, "capa_pasta.pdf")
-            pdf_path = criar_pdf_de_crachas(saida_path, pdf_final)
+
+            pdf_path = criar_pdf_de_crachas(saida_path, pdf_final, st.session_state.items_por_pagina)
 
             if pdf_path:
                 with open(pdf_path, "rb") as f:
