@@ -38,9 +38,10 @@ def criar_cracha_preview(campos_config, imagem_modelo):
     # desenha os campos de exemplo no preview
     for campo in campos_config:
         texto = f"{campo['coluna']} (exemplo)"
-        x, y = campo.get("x", 50), campo.get("y", 50)
+        centro_x, centro_y = campo.get("coords", (10, 10))
+        
         tamanho = campo.get("tamanho", 20)
-        fonte_path = campo.get("fonte", None)
+        fonte_path = campo.get("fonte_path", None)
 
         try:
             if fonte_path:
@@ -49,8 +50,8 @@ def criar_cracha_preview(campos_config, imagem_modelo):
                 fonte = ImageFont.load_default()
         except:
             fonte = ImageFont.load_default()
-
-        draw.text((x, y), texto, fill="black", font=fonte)
+        print(centro_x, centro_y)
+        draw.text((centro_x, centro_y), texto, fill="black", font=fonte, anchor="mm")
 
     return img
 
@@ -138,41 +139,44 @@ with col_esq:
                 fonte_escolhida = st.selectbox(f"Fonte (campo {i+1})", list(fontes_dict.keys()), key=f"fonte_{i}")
                 tamanho_fonte = st.number_input(f"Tamanho da fonte (campo {i+1})", 10, 200, 50, key=f"tam_{i}")
 
-                # Mostra o modelo para selecionar posição
                 st.write("📌 Desenhe a área para este campo no modelo")
                 modelo_preview = None
                 for nome_modelo, arquivo in modelos_dict.items():
                     if arquivo:  # pega o primeiro modelo válido para preview
                         modelo_preview = Image.open(io.BytesIO(arquivo.getbuffer())).convert("RGBA")
                         break
+                
+                st.subheader("Delimitação da área do texto")
+                col1, col2, col3, col4 = st.columns(4)
 
-                if modelo_preview:
-                    canvas_result = st_canvas(
-                        fill_color="rgba(255, 165, 0, 0.3)",  
-                        stroke_width=2,
-                        stroke_color="#FF0000",
-                        background_image=modelo_preview,
-                        update_streamlit=True,
-                        height=modelo_preview.height,
-                        width=modelo_preview.width,
-                        drawing_mode="rect",
-                        key=f"canvas_{i}",
-                    )
+                with col1:
+                    x1 = st.number_input("largura", min_value=0, max_value=5000, value=0)
+                with col2:
+                    y1 = st.number_input("altura", min_value=0, max_value=5000, value=0)
+                with col3:
+                    x2 = st.number_input("x", min_value=0, max_value=5000, value=0)
+                with col4:
+                    y2 = st.number_input("y", min_value=0, max_value=5000, value=0)
 
-                    if canvas_result.json_data and len(canvas_result.json_data["objects"]) > 0:
-                        obj = canvas_result.json_data["objects"][-1]  # pega o último retângulo desenhado
-                        x1, y1 = obj["left"], obj["top"]
-                        x2, y2 = x1 + obj["width"], y1 + obj["height"]
-
-                        campos_config.append({
+                if True:
+                    campos_config.append(
+                        {
                             "coluna": coluna_escolhida,
                             "fonte_path": fontes_dict[fonte_escolhida],
                             "tamanho": tamanho_fonte,
-                            "coords": (x1, y1, x2, y2)
-                        })
-
-                        st.success(f"Campo registrado: {coluna_escolhida} -> ({x1}, {y1}, {x2}, {y2})")
-
+                            "coords": (x2 + x1 / 2, y2 + y1 / 2)  # centro do campo
+                        }
+                    )
+                else:
+                    campos_config.append(
+                        {
+                            "coluna": coluna_escolhida,
+                            "fonte_path": fontes_dict[fonte_escolhida],
+                            "tamanho": tamanho_fonte,
+                            "coords": (x2 + x1 / 2, y2 + y1 / 2)  # centro do campo
+                        }
+                    )
+                
     gerar = st.button("🚀 Gerar Crachás")
 
 with col_dir:
