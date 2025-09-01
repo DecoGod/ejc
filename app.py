@@ -1,33 +1,119 @@
 import os
 import io
 import glob
+from io import BytesIO
 import re
 import pandas as pd
 import streamlit as st
+from streamlit_drawable_canvas import st_canvas
 from PIL import Image, ImageDraw, ImageFont
 
 # --------------------------
 # Funções de crachá
 # --------------------------
-def criar_cracha_preview(nome_cracha, imagem_modelo, coordenadas, tamanho_fonte, fonte_path):
-    img = Image.open(imagem_modelo).convert("RGBA")
-    desenho = ImageDraw.Draw(img)
 
-    x1, y1, x2, y2 = coordenadas
-    centro_x, centro_y = (x1 + x2) / 2, (y1 + y2) / 2
+def converter_string(texto, tipo="title"):
+    """
+    Converte uma string baseado no tipo especificado.
+    
+    Tipos:
+    - "MAIÚSCULO": tudo maiúsculo
+    - "minúsculo": tudo minúsculo
+    - "Formato De Título": primeira letra de cada palavra maiúscula
+    - "Inicial maiúscula": primeira letra da string maiúscula
+    - "Nome": estilo nome próprio (capitular nomes, manter preposições em minúscula)
+    """
 
-    try:
-        fonte = ImageFont.truetype(fonte_path, tamanho_fonte)
-    except IOError:
-        fonte = ImageFont.load_default()
-        st.warning("⚠️ Fonte personalizada não encontrada. Usando padrão.")
+    if tipo == "MAIÚSCULO":
+        return texto.upper()
+    elif tipo == "minúsculo":
+        return texto.lower()
+    elif tipo == "Formato De Título":
+        return texto.title()
+    elif tipo == "Inicial maiúscula":
+        return texto.capitalize()
+    elif tipo == "Nome":
+        # palavras que devem permanecer em minúscula
+        ignorar = {"de", "da", "do", "dos", "das", "e"}
+        palavras = texto.split()
+        resultado = []
+        for i, palavra in enumerate(palavras):
+            if i == 0 or palavra.lower() not in ignorar:
+                resultado.append(palavra.capitalize())
+            else:
+                resultado.append(palavra.lower())
+        return " ".join(resultado)
+    else:
+        raise ValueError(f"Tipo '{tipo}' não reconhecido. Use upper, lower, title, capitalize ou nome.")
 
-    desenho.text((centro_x, centro_y), nome_cracha, font=fonte, fill="white", anchor="mm")
+def ajustar_tamanho_texto(texto, box_width, font_path, font_size, margem_percentual=5):
+    """
+    Retorna o novo tamanho da fonte ajustado para que o texto caiba na largura da caixa,
+    respeitando a margem percentual definida.
+    """
+    largura_util = box_width * (1 - 2 * margem_percentual / 100)
+
+    while font_size > 1:
+        fonte = ImageFont.truetype(font_path, font_size)
+        bbox = fonte.getbbox(texto)
+        text_width = bbox[2] - bbox[0]
+
+        if text_width <= largura_util:
+            break  # já cabe, pode parar
+
+        font_size -= 1
+
+    return font_size
+
+def criar_cracha_preview(campos_config, imagem_modelo, valor = None):
+    # garante que a imagem seja aberta corretamente
+    if isinstance(imagem_modelo, bytes):
+        img = Image.open(BytesIO(imagem_modelo)).convert("RGBA")
+    elif isinstance(imagem_modelo, BytesIO):
+        img = Image.open(imagem_modelo).convert("RGBA")
+    else:
+        # caso seja diretamente o objeto do st.file_uploader
+        img = Image.open(imagem_modelo).convert("RGBA")
+
+    draw = ImageDraw.Draw(img)
+
+    # desenha os campos de exemplo no preview
+    for campo in campos_config:
+        larguraCampo, alturaCampo, xCampo, yCampo, larguraImg = campo.get("coords", (10, 10, 100, 50, 100))
+        
+        tamanho = campo.get("tamanho", 20)
+        fonte_path = campo.get("fonte_path", None)
+        case = campo.get("case", "title")
+        cor = campo.get("cor", "#000000")
+
+        x1 = converter_para_px(larguraCampo, unidade, larguraImg, img.width)
+        y1 = converter_para_px(alturaCampo, unidade, larguraImg, img.height)
+        x2 = converter_para_px(xCampo, unidade, larguraImg, img.width)
+        y2 = converter_para_px(yCampo, unidade, larguraImg, img.width)
+
+        texto = "Exemplo de Texto"
+        if valor is not None:
+            texto = valor[campo['coluna']]
+        texto = converter_string(texto, case)
+        
+        tamanho = ajustar_tamanho_texto(texto, x1, fonte_path, tamanho)
+
+        try:
+            if fonte_path:
+                fonte = ImageFont.truetype(fonte_path, tamanho)
+            else:
+                fonte = ImageFont.load_default()
+        except:
+            fonte = ImageFont.load_default()
+        
+        # ajusta o tamanho da fonte para caber na largura do campo
+        
+        draw.text((x2 + x1 / 2, y2 + y1 / 2), texto, fill=cor, font=fonte, anchor="mm")
+
     return img
 
-
-def criar_cracha(nome_cracha, imagem_modelo, nome_saida, coordenadas, tamanho_fonte, fonte_path):
-    img = criar_cracha_preview(nome_cracha, imagem_modelo, coordenadas, tamanho_fonte, fonte_path)
+def criar_cracha(campos_config, imagem_modelo, linha, nome_saida):
+    img = criar_cracha_preview(campos_config, imagem_modelo, linha)
     img.save(nome_saida)
 
 
@@ -50,6 +136,39 @@ def criar_pdf_de_crachas(diretorio_crachas, nome_pdf_saida):
 
     return nome_pdf_saida
 
+def converter_para_px(valor, unidade_valor, ref_val, ref_px):
+    """
+    Converte um valor para pixels (px) usando a proporção baseada na unidade da referência.
+
+    :param valor: valor a converter
+    :param unidade_valor: unidade do valor ('px', 'cm', 'mm', 'in')
+    :param ref_val: valor da largura da imagem na unidade de unidade_valor
+    :param ref_px: valor em pixels largura da imagem 
+    :return: valor convertido em pixels
+    """
+    # Calcula taxa em px/unidade da referência
+    if unidade_valor.lower() == "px":
+        taxa = ref_px / ref_val
+    elif unidade_valor.lower() == "cm":
+        taxa = ref_px / ref_val
+    elif unidade_valor.lower() == "mm":
+        taxa = ref_px / (ref_val / 10)  # mm → cm
+    elif unidade_valor.lower() == "in":
+        taxa = ref_px / (ref_val * 2.54)  # in → cm
+    else:
+        raise ValueError("Unidade de referência inválida! Use 'px', 'cm', 'mm' ou 'in'.")
+
+    # Converte o valor para pixels
+    if unidade_valor.lower() == "px":
+        return valor
+    elif unidade_valor.lower() == "cm":
+        return valor * taxa
+    elif unidade_valor.lower() == "mm":
+        return (valor / 10) * taxa
+    elif unidade_valor.lower() == "in":
+        return valor * 2.54 * taxa
+    else:
+        raise ValueError("Unidade do valor inválida! Use 'px', 'cm', 'mm' ou 'in'.")
 
 # --------------------------
 # Interface Streamlit
@@ -65,8 +184,6 @@ with col_esq:
     # Upload do CSV
     csv_file = st.file_uploader("Selecione o CSV com os dados", type="csv")
 
-    tamanho_fonte = st.number_input("Tamanho da fonte", min_value=20, max_value=200, value=80)
-
     # --------------------------
     # Selectbox de fontes
     # --------------------------
@@ -76,71 +193,127 @@ with col_esq:
     fontes_disponiveis = [f for f in os.listdir(pasta_fontes) if f.lower().endswith(".ttf")]
     if fontes_disponiveis:
         nomes_exibicao = [os.path.splitext(f)[0] for f in fontes_disponiveis]
-        fonte_escolhida = st.selectbox("Fonte", nomes_exibicao)
-        fonte_path = os.path.join(pasta_fontes, fonte_escolhida + ".ttf")
+        fontes_dict = {nome: os.path.join(pasta_fontes, nome + ".ttf") for nome in nomes_exibicao}
     else:
         st.warning("⚠️ Nenhuma fonte .ttf encontrada na pasta ./static/")
-        fonte_path = None
-
-    st.subheader("Coordenadas da área do texto")
-    x1 = st.number_input("x1", 0, 5000, 0)
-    y1 = st.number_input("y1", 0, 5000, 1860)
-    x2 = st.number_input("x2", 0, 5000, 1413)
-    y2 = st.number_input("y2", 0, 5000, 1999)
+        fontes_dict = {}
 
     saida_path = "./crachas"
     os.makedirs(saida_path, exist_ok=True)
 
     modelos_dict = {}
     df = None
-    nome_coluna = None
     modelo_coluna = None
+
+    campos_config = []
 
     if csv_file:
         df = pd.read_csv(csv_file)
         colunas = list(df.columns)
 
-        if len(colunas) < 2:
-            st.error("❌ O CSV precisa ter pelo menos 2 colunas (Nome e Modelo).")
+        if len(colunas) < 1:
+            st.error("❌ O CSV precisa ter pelo menos uma coluna.")
         else:
-            nome_coluna = st.selectbox("📛 Coluna do nome", colunas)
-            modelo_coluna = st.selectbox("🖼️ Coluna do modelo", [c for c in colunas if c != nome_coluna])
+            if "mais_modelos" not in st.session_state:
+                st.session_state.mais_modelos = False
 
-            modelos_unicos = df[modelo_coluna].dropna().unique()
-            st.subheader("📂 Upload dos modelos de crachá")
-            for modelo in modelos_unicos:
-                modelos_dict[modelo] = st.file_uploader(f"Modelo '{modelo}'", type="png", key=f"modelo_{modelo}")
+            st.session_state.mais_modelos = st.checkbox("Possui mais de um modelo de crachá?", value=st.session_state.mais_modelos)
+            st.info("ℹ️ Selecione a coluna que define o modelo do crachá para cada pessoa.")
+            
+            if st.session_state.mais_modelos:
+                modelo_coluna = st.selectbox("🖼️ Coluna do modelo", colunas)
+                modelos_unicos = df[modelo_coluna].dropna().unique()
 
+
+            with st.expander("📂 Upload dos modelos de crachá"):
+                if not st.session_state.mais_modelos:
+                    modelos_dict["unico"] = st.file_uploader("Modelo único", type=["png", "jpg", "jpeg"], key="modelo_unico")
+                else:
+                    for modelo in modelos_unicos:
+                        modelos_dict[modelo] = st.file_uploader(f"Modelo '{modelo}'", type=["png", "jpg", "jpeg"], key=f"modelo_{modelo}")
+
+            unidade = st.selectbox("Unidade de medida do arquivo", ["px", "cm", "mm", "in"], key=f"un_1")
+
+            col1, col2 = st.columns(2)
+            with col1:
+                xprop = st.number_input("Largura do modelo", min_value=1.0, max_value=5000.0, value=10.0, key=f"xprop_1")
+            with col2:
+                yprop = st.number_input("Altura do modelo", min_value=1.0, max_value=5000.0, value=10.0, key=f"yprop_2")
+                
+            with st.expander("➕ Configuração dos campos"):
+                qtd_campos = st.number_input("Quantos campos você deseja adicionar?", 1, 10, 1)
+                for i in range(qtd_campos):
+                    st.markdown(f"### Campo {i+1}")
+                    coluna_escolhida = st.selectbox(f"Coluna do CSV (campo {i+1})", colunas, key=f"col_{i}")
+                    fonte_escolhida = st.selectbox(f"Fonte (campo {i+1})", list(fontes_dict.keys()), key=f"fonte_{i}")
+                    tamanho_fonte = st.number_input(f"Tamanho da fonte (campo {i+1})", 10, 200, 50, key=f"tam_{i}")
+                    cor = st.color_picker("Cor da fonte", "#fcfcfc", key=f"corFonte_{i}")  # valor padrão em HEX
+                    caseCampo = st.selectbox("Formato do texto", ["MAIÚSCULO", "minúsculo", "Formato De Título", "Nome", "Inicial maiúscula"], key=f"case_campo{i}")
+
+
+                    st.write("📌 Desenhe a área para este campo no modelo")
+                    modelo_preview = None
+                    for nome_modelo, arquivo in modelos_dict.items():
+                        if arquivo:  # pega o primeiro modelo válido para preview
+                            modelo_preview = Image.open(io.BytesIO(arquivo.getbuffer())).convert("RGBA")
+                            break
+                    
+                    st.subheader("Delimitação da área do texto")
+
+                    col1, col2, col3, col4 = st.columns(4)
+
+                    with col1:
+                        larguraCampo = st.number_input("largura",min_value=1.0, max_value=5000.0, value=1.0, key=f"largura_campo_{i}")
+                    with col2:
+                        alturaCampo = st.number_input("altura", min_value=1.0, max_value=5000.0, value=1.0, key=f"altura_campo_{i}")
+                    with col3:
+                        xInicialCampo = st.number_input("x", min_value=0.0, max_value=5000.0, value=0.0, key=f"x_inicial_campo_{i}")
+                    with col4:
+                        yInicialCampo = st.number_input("y", min_value=.0, max_value=5000.0, value=0.0, key=f"y_inicial_campo_{i}")
+
+                    campos_config.append(
+                        {
+                            "coluna": coluna_escolhida,
+                            "fonte_path": fontes_dict[fonte_escolhida],
+                            "tamanho": tamanho_fonte,
+                            "coords": (larguraCampo, alturaCampo, xInicialCampo, yInicialCampo, xprop), # centro do campo
+                            "case": caseCampo,
+                            "cor": cor
+                        }
+                    )
+                    
     gerar = st.button("🚀 Gerar Crachás")
 
 with col_dir:
     st.header("👀 Preview")
-    if modelos_dict and nome_coluna and modelo_coluna and fonte_path:
+    if modelos_dict and campos_config:
         for nome_modelo, arquivo in modelos_dict.items():
             if arquivo:
-                modelo_bytes = io.BytesIO(arquivo.read())
-                preview_img = criar_cracha_preview(
-                    "Fulano de Tal", modelo_bytes, (x1, y1, x2, y2), tamanho_fonte, fonte_path
-                )
-                st.image(preview_img, caption=f"Preview do modelo '{nome_modelo}'", use_container_width=True)
+                modelo_bytes = io.BytesIO(arquivo.getbuffer())
+                preview_img = criar_cracha_preview(campos_config, modelo_bytes)
+                st.image(preview_img, caption=f"Preview do modelo '{nome_modelo}'")
                 break
 
 # --------------------------
 # Geração final
 # --------------------------
 if gerar:
-    if df is not None and modelos_dict and nome_coluna and modelo_coluna and fonte_path:
+    if df is not None and modelos_dict and campos_config:
         faltando = [m for m, f in modelos_dict.items() if f is None]
         if faltando:
             st.error(f"❌ Faltam modelos para: {', '.join(faltando)}")
         else:
             modelos_imagens = {m: io.BytesIO(f.getvalue()) for m, f in modelos_dict.items()}
             for i, linha in df.iterrows():
-                nome = str(linha[nome_coluna])
-                modelo_valor = linha[modelo_coluna]
-                modelo_bytes = modelos_imagens[modelo_valor]
-                nome_arquivo = os.path.join(saida_path, f"cracha_{i+1}.png")
-                criar_cracha(nome, modelo_bytes, nome_arquivo, (x1, y1, x2, y2), tamanho_fonte, fonte_path)
+                if st.session_state.mais_modelos:
+                    modelo_valor = linha[modelo_coluna]
+                    modelo_bytes = modelos_imagens[modelo_valor]
+                    nome_arquivo = os.path.join(saida_path, f"cracha_{i+1}.png")
+                    criar_cracha(campos_config, modelo_bytes, linha, nome_arquivo)
+                else:
+                    modelo_bytes = list(modelos_imagens.values())[0]
+                    nome_arquivo = os.path.join(saida_path, f"cracha_{i+1}.png")
+                    criar_cracha(campos_config, modelo_bytes, linha, nome_arquivo)
 
             pdf_final = os.path.join(saida_path, "capa_pasta.pdf")
             pdf_path = criar_pdf_de_crachas(saida_path, pdf_final)
@@ -151,4 +324,4 @@ if gerar:
 
                 st.success(f"Crachás gerados em '{saida_path}' e PDF final criado!")
     else:
-        st.error("Por favor, carregue o CSV, escolha colunas, selecione fonte e envie os modelos.")
+        st.error("Por favor, carregue o CSV, escolha colunas, configure campos e envie os modelos.")
