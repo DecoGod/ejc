@@ -119,9 +119,6 @@ def criar_cracha(campos_config, imagem_modelo, linha, nome_saida):
 
 
 def criar_pdf_de_crachas(diretorio_crachas, nome_pdf_saida, crachas_por_pagina=8, dpi=300):
-    import math
-    from PIL import Image
-    import os, glob, re, streamlit as st
 
     A4_largura = int(8.27 * dpi)
     A4_altura  = int(11.69 * dpi)
@@ -143,10 +140,10 @@ def criar_pdf_de_crachas(diretorio_crachas, nome_pdf_saida, crachas_por_pagina=8
     colunas = math.ceil(math.sqrt(crachas_por_pagina))
     linhas = math.ceil(crachas_por_pagina / colunas)
 
-    espacamento_x = 20
-    espacamento_y = 20
-    cracha_largura = (A4_largura - (colunas+1)*espacamento_x) // colunas
-    cracha_altura  = (A4_altura  - (linhas+1) * espacamento_y) // linhas
+    espacamento = 20  # espaço apenas entre os crachás
+    # calcula largura e altura de cada crachá considerando apenas os espaços internos
+    cracha_largura = (A4_largura - (colunas-1)*espacamento) // colunas
+    cracha_altura  = (A4_altura  - (linhas-1)*espacamento) // linhas
 
     paginas = []
 
@@ -164,9 +161,9 @@ def criar_pdf_de_crachas(diretorio_crachas, nome_pdf_saida, crachas_por_pagina=8
             nova_altura  = int(img.height * proporcao)
             img_resized = img.resize((nova_largura, nova_altura))
 
-            # Centraliza na célula
-            x = espacamento_x + coluna * (cracha_largura + espacamento_x) + (cracha_largura - nova_largura) // 2
-            y = espacamento_y + linha * (cracha_altura + espacamento_y) + (cracha_altura - nova_altura) // 2
+            # Posição do crachá, centralizando dentro da célula
+            x = coluna * (cracha_largura + espacamento) + (cracha_largura - nova_largura) // 2
+            y = linha * (cracha_altura + espacamento) + (cracha_altura - nova_altura) // 2
 
             pagina.paste(img_resized, (x, y))
 
@@ -179,6 +176,7 @@ def criar_pdf_de_crachas(diretorio_crachas, nome_pdf_saida, crachas_por_pagina=8
         os.remove(arquivo)
         
     return nome_pdf_saida
+
 
 
 
