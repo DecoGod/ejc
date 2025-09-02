@@ -234,6 +234,15 @@ with col_esq:
     pasta_fontes = "./static/"
     os.makedirs(pasta_fontes, exist_ok=True)
 
+    # Upload de múltiplas fontes
+    arquivos_fontes = st.file_uploader("Envie fontes personalizadas (.ttf)", type=["ttf"], accept_multiple_files=True)
+    if arquivos_fontes:
+        for arquivo_fonte in arquivos_fontes:
+            caminho_fonte = os.path.join(pasta_fontes, arquivo_fonte.name)
+            with open(caminho_fonte, "wb") as f:
+                f.write(arquivo_fonte.getbuffer())
+        st.success(f"{len(arquivos_fontes)} fonte(s) adicionada(s) com sucesso!")
+
     fontes_disponiveis = [f for f in os.listdir(pasta_fontes) if f.lower().endswith(".ttf")]
     if fontes_disponiveis:
         nomes_exibicao = [os.path.splitext(f)[0] for f in fontes_disponiveis]
